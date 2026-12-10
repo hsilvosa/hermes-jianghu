@@ -1,18 +1,27 @@
 <!doctype html>
 <!--
   Preview harness: loads desktop/plugin.js outside Hermes with a stub SDK, sets the
-  three theme variables the scenes read, and applies the theme's customCSS.
-  Serve the repo root (python -m http.server) and open
-  /test/harness.html?theme=cangfeng&mode=dark&intro=1&t=40
+  theme variables (classic or portal shell), and applies the theme's customCSS.
+  Serve the repo root (python -m http.server) and open:
+    /test/harness.html?theme=cangfeng&mode=dark&shell=portal&intro=1&t=120
+    /test/harness.html?theme=feisheng&mode=light&shell=classic&intro=1
+  Query options:
+    theme=feisheng|cangfeng   mode=light|dark   shell=classic|portal
+    intro=1|0                 covered=0|1       glass=0|1
+    sheet=0|1                 t=<seconds>       themeAttr=<override data-hermes-theme>
 -->
 <html>
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="data:,">
 <script type="importmap">
 { "imports": { "@hermes/plugin-sdk": "./sdk-stub.js" } }
 </script>
-<style>
-  html, body { margin: 0; height: 100%; font: 15px system-ui, sans-serif; }
+<style id="shell-css">
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  :root[data-shell='portal'][data-route-covered] .portal-chat-surface { visibility: hidden; }
+  html, body { margin: 0; height: 100%; font: 15px system-ui, sans-serif; color: var(--theme-foreground); }
   .card { position: fixed; left: 50%; top: 38%; transform: translate(-50%, -50%); text-align: center; color: var(--theme-foreground); }
   /* Hermes's own wordmark face, copied from the local install by media.py (not committed) */
   @font-face { font-family: 'Collapse'; font-weight: 700; src: url('fonts/Collapse-Bold.woff2') format('woff2'); }
@@ -20,19 +29,192 @@
   .wordmark { font: 700 min(9vw, 110px)/0.9 'Collapse', Impact, sans-serif; text-transform: uppercase; white-space: nowrap; letter-spacing: 0.08em; margin: 0 0 8px; color: var(--theme-midground); mix-blend-mode: plus-lighter; }
   .dark .wordmark { color: color-mix(in srgb, var(--theme-foreground) 90%, transparent); }
   .composer { position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); width: min(720px, 80vw); height: 90px; }
+
+  /* Portal shell simulation (matches apps/desktop/src/app/redesign tokens & painters). */
+  :root[data-shell='portal'] {
+    --portal-surface-canvas: var(--ui-bg-chrome);
+    --portal-surface-stage: var(--ui-bg-chrome);
+    --portal-surface-stage-veil: color-mix(in srgb, var(--ui-bg-chrome) 92%, transparent);
+    --portal-surface-stage-veil-conversation: color-mix(in srgb, var(--ui-bg-chrome) 96%, transparent);
+    --portal-sidebar-background: var(--ui-bg-sidebar);
+    --portal-sidebar-panel-background: var(--portal-sidebar-background);
+    --artwork-paint: linear-gradient(var(--portal-surface-canvas), var(--portal-surface-canvas));
+    --artwork-panel-noise: linear-gradient(transparent);
+    --artwork-stage-noise: linear-gradient(transparent);
+    --ui-chat-surface-background: var(--portal-surface-stage);
+    --ui-editor-surface-background: var(--portal-surface-stage);
+    --portal-stroke-hairline: color-mix(in srgb, var(--theme-foreground) 12%, transparent);
+    --portal-stroke-control: color-mix(in srgb, var(--theme-foreground) 20%, transparent);
+    --portal-radius-frame: 15px;
+    --portal-radius-composer: 12px;
+  }
+  .portal-shell {
+    position: fixed; inset: 0; display: flex;
+    background: var(--artwork-paint);
+    background-color: var(--portal-surface-canvas);
+  }
+  .portal-rail {
+    width: 56px; flex: none; display: flex; flex-direction: column; align-items: center;
+    padding: 16px 0; gap: 14px;
+  }
+  .portal-rail-dot {
+    width: 28px; height: 28px; border-radius: 6px;
+    background: color-mix(in srgb, var(--theme-foreground) 8%, transparent);
+  }
+  .portal-frame {
+    flex: 1; display: flex; margin: 6px 6px 6px 0; overflow: hidden;
+    border: 1px solid var(--portal-stroke-hairline); border-radius: var(--portal-radius-frame);
+    position: relative;
+  }
+  .portal-sidebar {
+    width: 256px; flex: none; padding: 20px 16px; display: flex; flex-direction: column; gap: 10px;
+    background: var(--artwork-panel-noise), var(--portal-sidebar-panel-background);
+  }
+  .portal-sidebar-title { font-size: 1.5rem; font-weight: 600; margin: 0 0 8px; }
+  .portal-sidebar-item {
+    padding: 8px 10px; border-radius: 6px; font-size: 0.85rem;
+    color: color-mix(in srgb, var(--theme-foreground) 75%, transparent);
+  }
+  .portal-sidebar-item.active {
+    background: color-mix(in srgb, var(--theme-foreground) 8%, transparent);
+    color: var(--theme-foreground);
+  }
+  .portal-stage {
+    flex: 1; position: relative; display: flex; flex-direction: column;
+    background: var(--artwork-stage-noise), linear-gradient(var(--portal-surface-stage-veil-conversation));
+  }
+  [data-chat-surface][data-chat-landing='true'] {
+    background: var(--artwork-stage-noise), linear-gradient(var(--portal-surface-stage-veil));
+  }
+  .portal-chat-surface {
+    flex: 1; position: relative; background-color: var(--ui-chat-surface-background);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .portal-chat-surface:not([data-chat-landing='true']) {
+    justify-content: flex-end; padding-bottom: 24px;
+  }
+  .portal-messages {
+    width: min(640px, 84%); margin-bottom: auto; padding-top: 48px; display: flex; flex-direction: column; gap: 16px;
+  }
+  .portal-msg { font-size: 0.95rem; line-height: 1.6; }
+  .portal-msg.muted { color: color-mix(in srgb, var(--theme-foreground) 65%, transparent); font-size: 0.85rem; }
+  .portal-kbd-row { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+  [data-slot="kbd"] { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; font-size: 0.72rem; }
+  .portal-composer-wrap { width: min(640px, 84%); }
+  .discovery-landing-greeting { margin-bottom: 18px; text-align: left; }
+  .discovery-welcome-title { margin: 0 0 6px; font-size: 2rem; font-weight: 400; letter-spacing: -0.02em; }
+  .discovery-landing-subtitle { margin: 0; font-size: 0.9rem; color: color-mix(in srgb, var(--theme-foreground) 72%, transparent); }
+  .portal-composer-card {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 54px; padding: 7px 10px 7px 14px;
+    background: var(--ui-bg-editor); border: 1px solid var(--portal-stroke-control); border-radius: var(--portal-radius-composer);
+  }
+  .portal-composer-placeholder { color: color-mix(in srgb, var(--theme-foreground) 55%, transparent); font-size: 0.92rem; }
+  .portal-composer-send { width: 34px; height: 34px; border: 0; cursor: default; font-size: 0.9rem; }
+  .portal-overlay {
+    position: absolute; inset: 0; z-index: 10; display: flex; flex-direction: column; padding: 28px 36px;
+    background: var(--artwork-paint); background-color: var(--portal-surface-canvas);
+  }
+  .portal-overlay-bar {
+    padding: 10px 14px; margin-bottom: 16px; border-radius: 8px;
+    background: var(--portal-surface-stage); border: 1px solid var(--portal-stroke-hairline);
+    font-weight: 600;
+  }
+  .portal-sheet-rail {
+    position: fixed; z-index: 20; inset: 0 auto 0 0; width: 56px;
+    display: flex; flex-direction: column; align-items: center; padding: 16px 0; gap: 14px;
+    background-color: var(--portal-surface-canvas);
+    border-right: 1px solid var(--portal-stroke-hairline);
+  }
 </style>
 </head>
 <body>
-<div id="intro" class="card"><p class="wordmark"><span><span>HERMES AGENT</span></span></p><p>Lights on. Start typing.</p></div>
-<div class="composer" data-slot="composer-surface"></div>
+<div id="classic-root">
+  <div id="intro" class="card"><p class="wordmark"><span><span>HERMES AGENT</span></span></p><p>Lights on. Start typing.</p></div>
+  <div class="composer" data-slot="composer-surface"></div>
+</div>
+<div id="portal-root" hidden>
+  <div class="portal-shell" data-contrib-shell="">
+    <nav class="portal-rail" data-slot="global-nav">
+      <div class="portal-rail-dot"></div>
+      <div class="portal-rail-dot"></div>
+      <div class="portal-rail-dot"></div>
+    </nav>
+    <div class="portal-frame">
+      <aside class="portal-sidebar" data-slot="sidebar">
+        <h2 class="portal-sidebar-title">Chats</h2>
+        <div class="portal-sidebar-item active">Wuxia landscape check</div>
+        <div class="portal-sidebar-item">Hermes Desktop 1.0</div>
+        <div class="portal-sidebar-item">Shader palette notes</div>
+      </aside>
+      <main class="portal-stage" data-tree-group="">
+        <div id="portal-chat" class="portal-chat-surface" data-chat-surface="" data-chat-landing="true">
+          <div id="portal-messages" class="portal-messages" hidden>
+            <div class="portal-msg">Verify legibility over the dimmed backdrop in light and dark mode.</div>
+            <div class="portal-msg muted">Tool call: read_file desktop/plugin.js — contrast check on muted ink.</div>
+            <div class="portal-kbd-row">
+              <kbd data-slot="kbd">1</kbd>
+              <kbd data-slot="kbd" class="bg-primary">2</kbd>
+              <span class="portal-msg muted">Clarify keycaps (neutral vs picked)</span>
+            </div>
+          </div>
+          <div class="portal-composer-wrap" data-portal-composer="">
+            <div id="portal-greeting" class="discovery-landing-greeting">
+              <h1 class="discovery-welcome-title">Welcome back.</h1>
+              <p class="discovery-landing-subtitle">Lights on. Start typing.</p>
+            </div>
+            <div class="portal-composer-card" data-slot="composer-surface">
+              <span class="portal-composer-placeholder">Ask Hermes anything…</span>
+              <button class="portal-composer-send" data-variant="default" type="button">↑</button>
+            </div>
+          </div>
+        </div>
+        <div id="portal-overlay" class="portal-overlay" data-overlay-surface="" data-page-surface="" hidden>
+          <div class="portal-overlay-bar">Settings — Appearance</div>
+          <div class="portal-msg">An overlay page covers the kept empty chat underneath; the scene must stay dimmed while covered.</div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <nav id="portal-sheet-rail" class="portal-sheet-rail" data-slot="global-nav" hidden>
+    <div class="portal-rail-dot"></div>
+    <div class="portal-rail-dot"></div>
+  </nav>
+</div>
 <script type="module">
   const q = new URLSearchParams(location.search)
   const theme = q.get('theme') || 'cangfeng'
   const dark = q.get('mode') === 'dark'
-  // intro=0: a chat with text, so no empty-chat title and the scene fades back
-  if (q.get('intro') !== '0') document.getElementById('intro').dataset.slot = 'aui_intro'
-  else document.getElementById('intro').hidden = true
+  const shell = q.get('shell') || 'classic'
+  const intro = q.get('intro') !== '0'
+  const covered = q.get('covered') === '1'
+  const sheet = q.get('sheet') === '1'
+  const root = document.documentElement
+
   window.__jianghuTime = Number(q.get('t') || 0)
+
+  if (shell === 'portal') {
+    document.getElementById('classic-root').remove()
+    document.getElementById('portal-root').hidden = false
+    root.dataset.shell = 'portal'
+    root.dataset.customSkin = ''
+    const chat = document.getElementById('portal-chat')
+    chat.dataset.chatLanding = intro ? 'true' : 'false'
+    document.getElementById('portal-greeting').hidden = !intro
+    document.getElementById('portal-messages').hidden = intro
+    if (covered) {
+      root.dataset.routeCovered = ''
+      document.getElementById('portal-overlay').hidden = false
+    }
+    if (sheet) {
+      root.dataset.portalSheet = 'nav'
+      document.getElementById('portal-sheet-rail').hidden = false
+    }
+  } else {
+    document.getElementById('portal-root').remove()
+    if (intro) document.getElementById('intro').dataset.slot = 'aui_intro'
+    else document.getElementById('intro').hidden = true
+  }
 
   const themes = {}
   const plugin = (await import('../desktop/plugin.js')).default
@@ -40,9 +222,9 @@
 
   const data = themes[theme]
   const c = dark ? data.darkColors : data.colors
-  const root = document.documentElement
   root.style.setProperty('--ui-bg-chrome', c.background)
   root.style.setProperty('--ui-bg-editor', c.card)
+  root.style.setProperty('--ui-bg-sidebar', c.sidebarBackground || c.background)
   root.style.setProperty('--theme-foreground', c.foreground)
   root.style.setProperty('--theme-midground', c.midground)
   root.style.setProperty('--dt-midground-foreground', c.midgroundForeground)
@@ -50,7 +232,7 @@
   style.textContent = data.customCSS
   document.head.append(style)
   root.classList.toggle('dark', dark)
-  root.dataset.hermesTheme = theme
+  root.dataset.hermesTheme = q.get('themeAttr') || theme
   if (q.get('glass') === '1') {
     // Window Translucency: Hermes makes <html> transparent and the desktop shows
     // through. A loud gradient stands in for the desktop; none of it may show.
