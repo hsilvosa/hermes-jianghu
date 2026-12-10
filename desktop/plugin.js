@@ -12,7 +12,10 @@
  *   plus one accent ink.
  *
  * The stage, the colour probe and the window CSS follow the structure of
- * Borealis (https://github.com/Adolanium/hermes-borealis, MIT). Every selector
+ * Borealis (https://github.com/Adolanium/hermes-borealis, MIT). Desktop has
+ * two shells, the redesign (the default) and classic: the redesign paints its
+ * layout from --portal-* tokens, which the CSS below clears or veils so the
+ * scene shows through; classic reads the --ui-* surface tokens. Every selector
  * below is app DOM (data-slot / data-* names), not SDK API: if a Desktop update
  * renames one, that piece of the look falls back to the plain palette.
  * No network requests, no images, no fonts.
@@ -22,8 +25,15 @@ import { THEMES_AREA } from '@hermes/plugin-sdk'
 
 const PLUGIN = { id: 'jianghu', name: 'Jianghu' }
 
-// Prefix match: picking an accent colour renames the active theme to `<name>-accent-<hex>`.
-const sel = name => `:root[data-hermes-theme^="${name}"]`
+// Exact theme or an accent retint (`<name>-accent-<hex>`). Not a bare prefix, so
+// other themes sharing a prefix don't mount the scene.
+const sel = name => `:root:is([data-hermes-theme="${name}"], [data-hermes-theme^="${name}-accent-"])`
+const matchStage = theme => Object.keys(STAGES).find(n => theme === n || theme.startsWith(`${n}-accent-`)) ?? ''
+
+// An empty chat on screen: classic's intro, or the redesign's centred landing,
+// while no page is painted over it (the redesign keeps the chat mounted under
+// Settings and other pages and marks the root data-route-covered meanwhile).
+const EMPTY = `:not([data-route-covered]):is(:has([data-slot="aui_intro"]), :has([data-chat-landing="true"]))`
 
 const isDark = () => document.documentElement.classList.contains('dark')
 
@@ -223,7 +233,7 @@ function createInkStage() {
     const s = Math.max(24, Math.min(42, W * 0.03)), bw = Math.ceil(s * 3), bh = Math.ceil(s * 1.6)
     boat.width = Math.round(bw * dpr); boat.height = Math.round(bh * dpr)
     boat.style.width = bw + 'px'; boat.style.height = bh + 'px'
-    boat.style.left = Math.round(W * 0.12 - bw / 2) + 'px'
+    boat.style.left = Math.round(W * 0.3 - bw / 2) + 'px'
     boat.style.top = Math.round(top + (H - top) * 0.45 - bh * 0.78) + 'px'
     ctx = boat.getContext('2d')
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = 'round'; ctx.lineJoin = 'round'
@@ -279,7 +289,7 @@ function createInkStage() {
     paintMist(mistA, H * 0.66, H * 0.07, dpr)
     prep(midC, dpr)
     const mid = range({ seed: 37, y: H * 0.8, amp: H * 0.3, freq: 1.5, steep: 2.4, wash: 0.08 * k, fade: H * 0.15, line: 5, ink: 0.27 * k, hatch: 0.42, reach: H * 0.09, pines: 0.014, scale: 0.8 })
-    const seat = mid.filter(p => p[0] > PAD + W * 0.1 && p[0] < PAD + W * 0.42).sort((a, b) => a[1] - b[1])[0]
+    const seat = mid.filter(p => p[0] > PAD + W * 0.26 && p[0] < PAD + W * 0.46).sort((a, b) => a[1] - b[1])[0]
     if (seat) pavilion(seat[0], seat[1] + 3, Math.max(10, Math.min(17, W * 0.012)))
     paintMist(mistB, H * 0.84, H * 0.05, dpr)
     prep(nearC, dpr)
@@ -497,7 +507,7 @@ float scene(vec2 uv, float t, float rain, out float ground, out float acc) {
   tone = max(tone, band * mix(0.14, 0.22, uNight) * (1.0 - 0.5 * rain));
 
   // sun by day (cinnabar), moon by night (pale, with a halo)
-  vec2 orb = p - vec2(-0.3 * aspect, 0.8); // high on the left, clear of the wordmark
+  vec2 orb = p - vec2(-0.18 * aspect, 0.82); // high in the chat's left sky, clear of the sidebar
   float r = length(orb);
   if (uNight < 0.5) {
     if (r < 0.042) {
@@ -608,7 +618,7 @@ void main() {
 
     // the boat, drifting slowly along the near water; a lantern at the stern
     vec2 p = vec2((uv.x - 0.5) * aspect, uv.y);
-    float bx = -0.32 * aspect + 0.06 * sin(t * 0.02);
+    float bx = -0.15 * aspect + 0.05 * sin(t * 0.02);
     vec2 q = (p - vec2(bx, HORIZON * 0.42 + 0.003 * sin(t * 0.9))) / 0.006;
     float hull = (abs(q.x) < 7.0 - 1.5 * clamp(-q.y, 0.0, 2.0) && q.y < 0.6 && q.y > -1.6) ? 1.0 : 0.0;
     float man = (abs(q.x + 1.5) < 0.7 && q.y > 0.5 && q.y < 3.6) ? 1.0 : 0.0;
@@ -836,8 +846,7 @@ function backdrop() {
 
   const sync = () => {
     pending = 0
-    const theme = root.dataset.hermesTheme ?? ''
-    const name = Object.keys(STAGES).find(n => theme.startsWith(n)) ?? ''
+    const name = matchStage(root.dataset.hermesTheme ?? '')
 
     if (name !== current) {
       stage?.destroy()
@@ -851,7 +860,7 @@ function backdrop() {
   }
 
   const observer = new MutationObserver(() => { pending ||= requestAnimationFrame(sync) })
-  observer.observe(root, { attributes: true, attributeFilter: ['data-hermes-theme', 'class', 'style'] })
+  observer.observe(root, { attributes: true, attributeFilter: ['data-hermes-theme', 'data-shell', 'class', 'style'] })
   sync()
 
   return () => {
@@ -867,12 +876,14 @@ function backdrop() {
 
 // Shared by both themes: the window goes clear so the scene shows, the scene
 // fades back once there is text to read, and the chrome gets a quieter edge.
-const baseCSS = (name, { dim, marker, sidebarMix, radius }) => {
+const baseCSS = (name, { dim, dimLight, marker, sidebarMix, veilDim, radius }) => {
   const T = sel(name)
   return `
 ${T} {
   --jh-rule: color-mix(in srgb, var(--theme-foreground) 16%, transparent);
   --jh-dim: color-mix(in srgb, var(--theme-foreground) 60%, transparent);
+  --jh-veil: ${veilDim}%;
+  --jh-fade: 700ms;
   background-color: var(--ui-bg-chrome) !important;
   --ui-chat-surface-background: transparent;
   --ui-sidebar-surface-background: transparent;
@@ -892,40 +903,65 @@ ${T} [data-glass-raised] {
   --ui-sidebar-surface-background: var(--ui-bg-sidebar);
 }
 
-/* Full strength on an empty chat only; behind text it steps back. */
+/* The portal shell (the redesign): clear the window ground, artwork stack,
+   stage veils and grain so the scene shows through. Keep --portal-surface-stage
+   paper so pinned page bars and covers stay solid, while the chat and editor
+   surfaces it feeds stay clear. */
+${T}[data-shell='portal'] {
+  --portal-surface-canvas: transparent !important;
+  --portal-surface-stage: var(--ui-bg-chrome) !important;
+  --ui-chat-surface-background: transparent !important;
+  --ui-editor-surface-background: transparent !important;
+  --artwork-paint: linear-gradient(transparent) !important;
+  --portal-surface-stage-veil: transparent !important;
+  --portal-surface-stage-veil-conversation: transparent !important;
+  --artwork-panel-noise: linear-gradient(transparent) !important;
+  --artwork-stage-noise: linear-gradient(transparent) !important;
+  --portal-sidebar-panel-background: color-mix(in srgb, var(--ui-bg-chrome) var(--jh-veil), transparent) !important;
+}
+
+/* Below 640px the rail slides over the page as a sheet painted in the canvas
+   colour, so while a sheet is open the canvas takes the paper back. */
+@media (max-width: 639.98px) {
+  ${T}[data-shell='portal'][data-portal-sheet] {
+    --portal-surface-canvas: var(--ui-bg-chrome) !important;
+  }
+}
+
+/* Full strength on an empty chat only; behind text or any covered page it steps back. */
 ${T} [data-jianghu-scene] .jh-art {
   opacity: ${dim};
-  transition: opacity 700ms ease;
+  transition: opacity var(--jh-fade) ease;
 }
-${T}:has([data-slot="aui_intro"]) [data-jianghu-scene] .jh-art { opacity: 1; }
+${dimLight != null ? `${T}:not(.dark) [data-jianghu-scene] .jh-art { opacity: ${dimLight}; }\n` : ''}${T}${EMPTY} { --jh-veil: ${sidebarMix}%; }
+${T}${EMPTY} [data-jianghu-scene] .jh-art { opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
+  ${T} { --jh-fade: 0ms; }
   ${T} [data-jianghu-scene], ${T} [data-jianghu-scene] * { transition: none; animation: none !important; }
 }
 
 ${T} [data-slot="sidebar"] {
   position: relative;
-  border-right: 1px solid var(--jh-rule) !important;
-  background-color: color-mix(in srgb, var(--ui-bg-chrome) ${sidebarMix}%, transparent) !important;
+  border-inline-end: 1px solid var(--jh-rule) !important;
+  background-color: color-mix(in srgb, var(--ui-bg-chrome) var(--jh-veil), transparent) !important;
+  transition: background-color var(--jh-fade) ease;
 }
 
 ${T} [data-sash-overlap] { opacity: 0; }
 
 /* Tabs: small caps; the active one carries a mark. */
-${T} [data-slot="pane-tab"],
-${T} [data-tree-tab] {
+${T} [data-slot="pane-tab"] {
   letter-spacing: 0.06em;
   border: 0 !important;
   box-shadow: none !important;
   border-radius: ${radius}px !important;
 }
-${T} [data-slot="pane-tab"][data-active="true"],
-${T} [data-tree-tab][data-active="true"] {
+${T} [data-slot="pane-tab"][data-active="true"] {
   color: var(--theme-foreground);
   background-color: color-mix(in srgb, var(--theme-foreground) 7%, transparent) !important;
 }
-${T} [data-slot="pane-tab"][data-active="true"]::before,
-${T} [data-tree-tab][data-active="true"]::before {
+${T} [data-slot="pane-tab"][data-active="true"]::before {
   content: '';
   flex: none;
   display: inline-block;
@@ -934,8 +970,7 @@ ${T} [data-tree-tab][data-active="true"]::before {
   margin-inline-end: 7px;
   background: ${marker};
 }
-${T} [data-slot="pane-tab"][data-active="true"]::after,
-${T} [data-tree-tab][data-active="true"]::after { display: none !important; }
+${T} [data-slot="pane-tab"][data-active="true"]::after { display: none !important; }
 ${T} [data-slot="pane-tab"][data-active="false"] { color: var(--jh-dim); }
 
 /* Composer: a solid card over the landscape. */
@@ -954,19 +989,30 @@ ${T} [data-slot="composer-surface"] button[data-variant="default"] {
   border-radius: ${radius}px !important;
 }
 ${T} [data-slot="kbd"] {
+  border-radius: 2px !important;
+}
+/* Only neutral key caps go flat. Caps carrying primary state (the clarify
+   card's picked answer, a keybind being captured) keep their state colours. */
+${T} [data-slot="kbd"]:not([class*="primary"]) {
   background: transparent !important;
   border: 1px solid var(--jh-rule) !important;
-  border-radius: 2px !important;
   color: var(--jh-dim) !important;
 }
+${T} [data-slot="kbd"].bg-primary {
+  background: var(--theme-midground) !important;
+  border-color: var(--theme-midground) !important;
+  color: var(--dt-midground-foreground) !important;
+}
 
-/* The HERMES AGENT wordmark keeps its face and size; each theme dresses it
-   (see FEISHENG_CSS and CANGFENG_CSS). The stock plus-lighter blend washes
-   it out on paper, so both themes draw it with a normal blend. Effects use
-   text-shadow and absolutely placed pseudo-elements only: the fitted letters
-   overflow their box, so a background-clip fill would lose the last letters,
-   and a flex item would change the fitted size. */
-${T} .wordmark {
+/* Empty-chat landing copy in the redesign keeps a subtle paper halo over the
+   full-strength scene. */
+${T}[data-shell='portal'] .discovery-landing-greeting :is(.discovery-welcome-title, .discovery-landing-subtitle) {
+  text-shadow: 0 0 2px var(--ui-bg-chrome), 0 0 8px var(--ui-bg-chrome), 0 0 14px var(--ui-bg-chrome);
+}
+
+/* Classic empty chat: legacy wordmark (Desktop 0.22–0.23) kept scoped to
+   aui_intro so Bot Mode empty chats stay untouched. */
+${T} [data-slot="aui_intro"] .wordmark {
   position: relative;
   overflow: visible;
   mix-blend-mode: normal !important;
@@ -976,21 +1022,34 @@ ${T} .wordmark {
 
 const FEISHENG_CSS = `${baseCSS('feisheng', {
   dim: 0.32,
+  dimLight: 0.28,
   // a small cinnabar seal
   marker: 'var(--theme-midground); border-radius: 1px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dt-midground-foreground) 45%, transparent)',
   sidebarMix: 82,
+  veilDim: 60,
   radius: 3
 })}
-/* Empty chat: the wordmark in wet ink, stamped with a cinnabar seal (飛昇,
-   "ascend") at its top right, and a line of book type under it. */
-${sel('feisheng')} .wordmark > span:not([aria-hidden]) > span {
+/* Classic empty chat (1.0 wing + legacy wordmark): wet ink and a cinnabar
+   accent, with a line of italic book type under it. */
+${sel('feisheng')} [data-slot="aui_intro"] .brand-wing {
+  color: var(--theme-foreground);
+}
+${sel('feisheng')} [data-slot="aui_intro"] .brand-wing > :nth-child(2) {
+  background: var(--theme-midground);
+  opacity: 0.3;
+  mix-blend-mode: normal;
+}
+${sel('feisheng')} [data-slot="aui_intro"] .brand-wing > :nth-child(3) {
+  display: none;
+}
+${sel('feisheng')} [data-slot="aui_intro"] .wordmark > span:not([aria-hidden]) > span {
   color: var(--theme-foreground);
   text-shadow:
     0 0 0.012em var(--theme-foreground),
     0.01em 0.02em 0.05em color-mix(in srgb, var(--theme-foreground) 30%, transparent),
     -0.02em 0.01em 0.12em color-mix(in srgb, var(--theme-foreground) 12%, transparent);
 }
-${sel('feisheng')} .wordmark::after {
+${sel('feisheng')} [data-slot="aui_intro"] .wordmark::after {
   content: '飛昇' / '';
   position: absolute;
   top: -2.2rem;
@@ -1019,7 +1078,8 @@ ${sel('feisheng')} [data-slot="aui_intro"] p:not(.wordmark) {
   font-style: italic;
   font-size: 1.0625rem;
   letter-spacing: 0.01em;
-  color: color-mix(in srgb, var(--theme-foreground) 68%, transparent);
+  color: color-mix(in srgb, var(--theme-foreground) 78%, transparent);
+  text-shadow: 0 0 2px var(--ui-bg-chrome), 0 0 6px var(--ui-bg-chrome), 0 0 12px var(--ui-bg-chrome);
 }
 
 ${sel('feisheng')} [data-jianghu-scene] canvas { transition: opacity 600ms ease; }
@@ -1034,31 +1094,48 @@ ${sel('feisheng')} [data-jianghu-scene] .jh-boat { animation: jh-rock 7s ease-in
 const checker = color => `repeating-conic-gradient(${color} 0 25%, transparent 0 50%) 0 0 / 2px 2px`
 
 const CANGFENG_CSS = `${baseCSS('cangfeng', {
-  dim: 0.26,
+  dim: 0.24,
+  dimLight: 0.16,
   marker: checker('var(--theme-midground)'),
   sidebarMix: 78,
+  veilDim: 56,
   radius: 2
 })}
-${sel('cangfeng')} [data-slot="pane-tab"],
-${sel('cangfeng')} [data-tree-tab] {
+${sel('cangfeng')} [data-slot="pane-tab"] {
   font-family: var(--font-mono);
   font-size: 0.6875rem;
   text-transform: uppercase;
 }
+${sel('cangfeng')} [data-slot="kbd"] {
+  font-family: var(--font-mono);
+}
 
-/* Empty chat: the wordmark as a pixel title, jade letters on a stepped
-   cinnabar shadow one dither cell (3px) at a time, a place-name tag above
-   it, and a dithered shore line below. */
-${sel('cangfeng')} .wordmark > span:not([aria-hidden]) > span {
+/* Classic empty chat (1.0 wing + legacy wordmark): jade ink with a cinnabar
+   shadow, and uppercase mono copy under it. */
+${sel('cangfeng')} [data-slot="aui_intro"] .brand-wing {
+  color: color-mix(in oklch, #2f4a44 85%, var(--theme-foreground));
+}
+${sel('cangfeng')}.dark [data-slot="aui_intro"] .brand-wing {
+  color: #cfe0d6;
+}
+${sel('cangfeng')} [data-slot="aui_intro"] .brand-wing > :nth-child(2) {
+  background: var(--theme-midground);
+  opacity: 0.65;
+  mix-blend-mode: normal;
+}
+${sel('cangfeng')} [data-slot="aui_intro"] .brand-wing > :nth-child(3) {
+  display: none;
+}
+${sel('cangfeng')} [data-slot="aui_intro"] .wordmark > span:not([aria-hidden]) > span {
   color: color-mix(in oklch, #2f4a44 85%, var(--theme-foreground));
   text-shadow:
     3px 3px 0 color-mix(in srgb, var(--theme-midground) 90%, transparent),
     6px 6px 0 color-mix(in srgb, var(--theme-midground) 35%, transparent);
 }
-${sel('cangfeng')}.dark .wordmark > span:not([aria-hidden]) > span {
+${sel('cangfeng')}.dark [data-slot="aui_intro"] .wordmark > span:not([aria-hidden]) > span {
   color: #cfe0d6;
 }
-${sel('cangfeng')} .wordmark::before {
+${sel('cangfeng')} [data-slot="aui_intro"] .wordmark::before {
   content: '蒼峰湖 · Cangfeng Lake' / '';
   position: absolute;
   left: 0.15em;
@@ -1070,7 +1147,7 @@ ${sel('cangfeng')} .wordmark::before {
   color: color-mix(in srgb, var(--theme-foreground) 60%, transparent);
   pointer-events: none;
 }
-${sel('cangfeng')} .wordmark::after {
+${sel('cangfeng')} [data-slot="aui_intro"] .wordmark::after {
   content: '';
   position: absolute;
   left: 0;
@@ -1087,7 +1164,8 @@ ${sel('cangfeng')} [data-slot="aui_intro"] p:not(.wordmark) {
   font-size: 0.8125rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--theme-foreground) 62%, transparent);
+  color: color-mix(in srgb, var(--theme-foreground) 72%, transparent);
+  text-shadow: 0 0 2px var(--ui-bg-chrome), 0 0 6px var(--ui-bg-chrome), 0 0 12px var(--ui-bg-chrome);
 }
 `
 
